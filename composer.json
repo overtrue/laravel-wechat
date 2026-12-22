@@ -19,6 +19,9 @@
     "illuminate/container": "^13.0",
     "w7corp/easywechat": "^6.0.0"
   },
+  "conflict": {
+    "guzzlehttp/guzzle": ">=7.0.0 <7.19.1 || >=8.0.0 <8.8.1"
+  },
   "require-dev": {
     "laravel/framework": "^13.0",
     "jetbrains/phpstorm-attributes": "^1.0",
