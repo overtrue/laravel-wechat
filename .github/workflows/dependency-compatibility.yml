@@ -13,8 +13,6 @@ jobs:
   consumer:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CONSUMER_DIR: ${{ runner.temp }}/laravel-wechat-consumer
     strategy:
       fail-fast: false
       matrix:
@@ -38,8 +36,8 @@ jobs:
         env:
           DEPENDENCIES: ${{ matrix.dependencies }}
         run: |
-          mkdir -p "$CONSUMER_DIR"
-          cd "$CONSUMER_DIR"
+          mkdir -p "$RUNNER_TEMP/laravel-wechat-consumer"
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
           cat > composer.json <<'JSON'
           {
             "name": "ci/laravel-wechat-consumer",
@@ -69,12 +67,13 @@ jobs:
           composer show guzzlehttp/guzzle
           composer show overtrue/socialite
       - name: Smoke-test consumer autoloading
-        working-directory: ${{ env.CONSUMER_DIR }}
         run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
           php -r 'require "vendor/autoload.php"; foreach ([\Overtrue\LaravelWeChat\ServiceProvider::class, \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class, \EasyWeChat\OfficialAccount\Application::class] as $class) { if (!class_exists($class)) { fwrite(STDERR, "Cannot load ".$class.PHP_EOL); exit(1); } }'
       - name: Audit consumer production dependencies
-        working-directory: ${{ env.CONSUMER_DIR }}
-        run: composer audit --locked --no-dev
+        run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          composer audit --locked --no-dev
 
   development:
     runs-on: ubuntu-24.04
