@@ -13,6 +13,8 @@ jobs:
   consumer:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CONSUMER_DIR: ${{ runner.temp }}/laravel-wechat-consumer
     strategy:
       fail-fast: false
       matrix:
@@ -36,8 +38,8 @@ jobs:
         env:
           DEPENDENCIES: ${{ matrix.dependencies }}
         run: |
-          mkdir .ci-consumer
-          cd .ci-consumer
+          mkdir -p "$CONSUMER_DIR"
+          cd "$CONSUMER_DIR"
           cat > composer.json <<'JSON'
           {
             "name": "ci/laravel-wechat-consumer",
@@ -48,7 +50,7 @@ jobs:
             "repositories": [
               {
                 "type": "path",
-                "url": "..",
+                "url": "CANDIDATE_PATH",
                 "options": {
                   "symlink": false,
                   "versions": {"overtrue/laravel-wechat": "8.0.999"}
@@ -57,6 +59,7 @@ jobs:
             ]
           }
           JSON
+          php -r '$manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR); $manifest["repositories"][0]["url"] = getenv("GITHUB_WORKSPACE"); file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));'
           if [ "$DEPENDENCIES" = lowest ]; then
             composer update --prefer-lowest --prefer-stable --no-interaction --no-plugins --no-scripts
           else
@@ -66,11 +69,11 @@ jobs:
           composer show guzzlehttp/guzzle
           composer show overtrue/socialite
       - name: Smoke-test consumer autoloading
-        working-directory: .ci-consumer
+        working-directory: ${{ env.CONSUMER_DIR }}
         run: |
           php -r 'require "vendor/autoload.php"; foreach ([\Overtrue\LaravelWeChat\ServiceProvider::class, \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class, \EasyWeChat\OfficialAccount\Application::class] as $class) { if (!class_exists($class)) { fwrite(STDERR, "Cannot load ".$class.PHP_EOL); exit(1); } }'
       - name: Audit consumer production dependencies
-        working-directory: .ci-consumer
+        working-directory: ${{ env.CONSUMER_DIR }}
         run: composer audit --locked --no-dev
 
   development:
