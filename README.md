@@ -8,6 +8,7 @@
 
 ## 框架要求
 
+- overtrue/laravel-wechat:^8.0.1 -> Laravel 13.x，PHP >= 8.3
 - overtrue/laravel-wechat:^7.0 -> Laravel >= 8.0
 - overtrue/laravel-wechat:^6.0 -> Laravel/Lumen >= 7.0
 - overtrue/laravel-wechat:^5.1 -> Laravel/Lumen >= 5.1
@@ -15,8 +16,19 @@
 ## 安装
 
 ```bash
-composer require overtrue/laravel-wechat:^7.2
+composer require overtrue/laravel-wechat:^8.0.1
 ```
+
+### 从 8.0.0 升级
+
+8.0.1 修复间接 Guzzle 依赖的 [安全风险](https://github.com/guzzle/guzzle/security/advisories/GHSA-jxpx-53gf-mvvw)，排除受影响的 Guzzle 7.x / 8.x 版本，并排除 Nyholm PSR-7 低于 1.8.0 的版本。
+
+```bash
+composer require overtrue/laravel-wechat:^8.0.1 --with-all-dependencies
+composer audit --locked --no-dev
+```
+
+如果应用仍使用已弃用的 `Nyholm\Psr7\Factory\HttplugFactory` 或将 `nyholm/psr7` 锁定在 1.8.0 以下，请先检查依赖约束，迁移到 PSR-17 Factory，并验证相关调用后升级。不要仅为解决版本冲突而关闭安全审计。
 
 ## 配置
 
