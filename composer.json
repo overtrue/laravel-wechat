@@ -20,7 +20,8 @@
     "w7corp/easywechat": "^6.0.0"
   },
   "conflict": {
-    "guzzlehttp/guzzle": ">=7.0.0 <7.19.1 || >=8.0.0 <8.8.1"
+    "guzzlehttp/guzzle": ">=7.0.0 <7.19.1 || >=8.0.0 <8.8.1",
+    "nyholm/psr7": "<1.8.0"
   },
   "require-dev": {
     "laravel/framework": "^13.0",

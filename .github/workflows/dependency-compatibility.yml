@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.3', '8.4', '8.5', '8.6']
-        dependencies: [lowest, highest, lowest-psr7-1.8]
+        dependencies: [lowest, highest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,8 +33,6 @@ jobs:
           composer validate --strict
           find src config -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Resolve a Laravel consumer using this candidate
-        env:
-          DEPENDENCIES: ${{ matrix.dependencies }}
         run: |
           mkdir -p "$RUNNER_TEMP/laravel-wechat-consumer"
           cd "$RUNNER_TEMP/laravel-wechat-consumer"
@@ -58,12 +56,7 @@ jobs:
           }
           JSON
           php -r '$manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR); $manifest["repositories"][0]["url"] = getenv("GITHUB_WORKSPACE"); file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));'
-          # Diagnostic only: test a possible transitive dependency floor in the
-          # isolated consumer, without narrowing the library's published constraints.
-          if [ "$DEPENDENCIES" = lowest-psr7-1.8 ]; then
-            php -r '$manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR); $manifest["conflict"]["nyholm/psr7"] = "<1.8.0"; file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));'
-          fi
-          if [ "$DEPENDENCIES" != highest ]; then
+          if [ "${{ matrix.dependencies }}" != highest ]; then
             composer update --prefer-lowest --prefer-stable --no-interaction --no-plugins --no-scripts
           else
             composer update --prefer-stable --no-interaction --no-plugins --no-scripts
@@ -71,9 +64,7 @@ jobs:
           composer check-platform-reqs
           composer show guzzlehttp/guzzle
           composer show overtrue/socialite
-          if [ "$DEPENDENCIES" = lowest-psr7-1.8 ]; then
-            composer show nyholm/psr7
-          fi
+          composer show nyholm/psr7
       - name: Smoke-test consumer autoloading
         run: |
           cd "$RUNNER_TEMP/laravel-wechat-consumer"
