@@ -70,6 +70,71 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/laravel-wechat-consumer"
           php -r 'require "vendor/autoload.php"; foreach ([\Overtrue\LaravelWeChat\ServiceProvider::class, \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class, \EasyWeChat\OfficialAccount\Application::class] as $class) { if (!class_exists($class)) { fwrite(STDERR, "Cannot load ".$class.PHP_EOL); exit(1); } }'
+      - name: Exercise Laravel bindings and cached OAuth session
+        run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+
+          use EasyWeChat\OfficialAccount\Application as OfficialAccount;
+          use Illuminate\Cache\ArrayStore;
+          use Illuminate\Cache\Repository as CacheRepository;
+          use Illuminate\Config\Repository;
+          use Illuminate\Foundation\Application;
+          use Illuminate\Http\Request;
+          use Illuminate\Session\ArraySessionHandler;
+          use Illuminate\Session\Store;
+          use Illuminate\Support\Facades\Facade;
+          use Overtrue\LaravelWeChat\Events\WeChatUserAuthorized;
+          use Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate;
+          use Overtrue\LaravelWeChat\ServiceProvider;
+          use Overtrue\Socialite\User;
+
+          function check(bool $condition, string $message): void
+          {
+              if (! $condition) {
+                  throw new RuntimeException($message);
+              }
+          }
+
+          $app = new Application(getcwd());
+          Facade::setFacadeApplication($app);
+          $account = ['app_id' => 'ci-app-id', 'secret' => 'ci-secret', 'token' => 'ci-token', 'aes_key' => ''];
+          $app->instance('config', new Repository([
+              'easywechat' => ['official_account' => ['default' => $account, 'second' => $account]],
+          ]));
+          $app->instance('cache.store', new CacheRepository(new ArrayStore()));
+          $request = Request::create('https://example.test/user');
+          $app->instance('request', $request);
+          $app->instance('session', new Store('ci', new ArraySessionHandler(120)));
+          $app['session']->start();
+          $app->register(ServiceProvider::class);
+
+          foreach (['easywechat.official_account.default', 'easywechat.official_account.second',
+                    'easywechat.official_account', OfficialAccount::class] as $binding) {
+              check($app->make($binding) instanceof OfficialAccount, 'Invalid SDK binding: '.$binding);
+          }
+
+          $user = new User(['id' => 'ci-openid', 'name' => 'CI', 'nickname' => 'CI',
+              'avatar' => null, 'email' => null, 'original' => [], 'provider' => 'WeChat']);
+          $app['session']->put('easywechat.oauth_user.second', $user);
+          $events = [];
+          $app['events']->listen(WeChatUserAuthorized::class, function ($event) use (&$events) {
+              $events[] = $event;
+          });
+          $result = (new OAuthAuthenticate())->handle($request, function ($actual) use ($request) {
+              check($actual === $request, 'Middleware did not forward the original request');
+              return 'authorized';
+          }, 'second');
+          check($result === 'authorized', 'Cached OAuth session did not reach downstream handler');
+          check(count($events) === 1, 'Expected exactly one authorization event');
+          check($events[0]->getUser() === $user, 'Authorization event lost the cached user');
+          check($events[0]->getAccount() === 'second', 'Authorization event lost the account name');
+          check(! $events[0]->isNewSession(), 'Cached session was marked as new');
+          echo "Laravel bindings and cached OAuth session passed (no external calls).\n";
+          PHP
+
       - name: Audit consumer production dependencies
         run: |
           cd "$RUNNER_TEMP/laravel-wechat-consumer"
