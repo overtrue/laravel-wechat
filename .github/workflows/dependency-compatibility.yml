@@ -1,0 +1,163 @@
+name: Dependency compatibility
+
+on:
+  push:
+    branches: ['8.x', 'maintenance/guzzle-security-20261222']
+  pull_request:
+    branches: ['8.x']
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5', '8.6']
+        dependencies: [lowest, highest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, fileinfo, libxml, openssl, simplexml, mbstring, dom, xml
+          coverage: none
+          tools: composer:v2
+      - name: Validate package manifest and syntax
+        run: |
+          composer validate --strict
+          find src config -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Resolve a Laravel consumer using this candidate
+        run: |
+          mkdir -p "$RUNNER_TEMP/laravel-wechat-consumer"
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          cat > composer.json <<'JSON'
+          {
+            "name": "ci/laravel-wechat-consumer",
+            "require": {
+              "laravel/framework": "^13.0",
+              "overtrue/laravel-wechat": "8.0.999"
+            },
+            "repositories": [
+              {
+                "type": "path",
+                "url": "CANDIDATE_PATH",
+                "options": {
+                  "symlink": false,
+                  "versions": {"overtrue/laravel-wechat": "8.0.999"}
+                }
+              }
+            ]
+          }
+          JSON
+          php -r '$manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR); $manifest["repositories"][0]["url"] = getenv("GITHUB_WORKSPACE"); file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));'
+          if [ "${{ matrix.dependencies }}" != highest ]; then
+            composer update --prefer-lowest --prefer-stable --no-interaction --no-plugins --no-scripts
+          else
+            composer update --prefer-stable --no-interaction --no-plugins --no-scripts
+          fi
+          composer check-platform-reqs
+          composer show guzzlehttp/guzzle
+          composer show overtrue/socialite
+          composer show nyholm/psr7
+      - name: Smoke-test consumer autoloading
+        run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          php -r 'require "vendor/autoload.php"; foreach ([\Overtrue\LaravelWeChat\ServiceProvider::class, \Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate::class, \EasyWeChat\OfficialAccount\Application::class] as $class) { if (!class_exists($class)) { fwrite(STDERR, "Cannot load ".$class.PHP_EOL); exit(1); } }'
+      - name: Exercise Laravel bindings and cached OAuth session
+        run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          php <<'PHP'
+          <?php
+          require 'vendor/autoload.php';
+
+          use EasyWeChat\OfficialAccount\Application as OfficialAccount;
+          use Illuminate\Cache\ArrayStore;
+          use Illuminate\Cache\Repository as CacheRepository;
+          use Illuminate\Config\Repository;
+          use Illuminate\Foundation\Application;
+          use Illuminate\Http\Request;
+          use Illuminate\Session\ArraySessionHandler;
+          use Illuminate\Session\Store;
+          use Illuminate\Support\Facades\Facade;
+          use Overtrue\LaravelWeChat\Events\WeChatUserAuthorized;
+          use Overtrue\LaravelWeChat\Middleware\OAuthAuthenticate;
+          use Overtrue\LaravelWeChat\ServiceProvider;
+          use Overtrue\Socialite\User;
+
+          function check(bool $condition, string $message): void
+          {
+              if (! $condition) {
+                  throw new RuntimeException($message);
+              }
+          }
+
+          $app = new Application(getcwd());
+          Facade::setFacadeApplication($app);
+          $account = ['app_id' => 'ci-app-id', 'secret' => 'ci-secret', 'token' => 'ci-token', 'aes_key' => ''];
+          $app->instance('config', new Repository([
+              'easywechat' => ['official_account' => ['default' => $account, 'second' => $account]],
+          ]));
+          $app->instance('cache.store', new CacheRepository(new ArrayStore()));
+          $request = Request::create('https://example.test/user');
+          $app->instance('request', $request);
+          $app->instance('session', new Store('ci', new ArraySessionHandler(120)));
+          $app['session']->start();
+          $app->register(ServiceProvider::class);
+
+          foreach (['easywechat.official_account.default', 'easywechat.official_account.second',
+                    'easywechat.official_account', OfficialAccount::class] as $binding) {
+              check($app->make($binding) instanceof OfficialAccount, 'Invalid SDK binding: '.$binding);
+          }
+
+          $user = new User(['id' => 'ci-openid', 'name' => 'CI', 'nickname' => 'CI',
+              'avatar' => null, 'email' => null, 'original' => [], 'provider' => 'WeChat']);
+          $app['session']->put('easywechat.oauth_user.second', $user);
+          $events = [];
+          $app['events']->listen(WeChatUserAuthorized::class, function ($event) use (&$events) {
+              $events[] = $event;
+          });
+          $result = (new OAuthAuthenticate())->handle($request, function ($actual) use ($request) {
+              check($actual === $request, 'Middleware did not forward the original request');
+              return 'authorized';
+          }, 'second');
+          check($result === 'authorized', 'Cached OAuth session did not reach downstream handler');
+          check(count($events) === 1, 'Expected exactly one authorization event');
+          check($events[0]->getUser() === $user, 'Authorization event lost the cached user');
+          check($events[0]->getAccount() === 'second', 'Authorization event lost the account name');
+          check(! $events[0]->isNewSession(), 'Cached session was marked as new');
+          echo "Laravel bindings and cached OAuth session passed (no external calls).\n";
+          PHP
+
+      - name: Audit consumer production dependencies
+        run: |
+          cd "$RUNNER_TEMP/laravel-wechat-consumer"
+          composer audit --locked --no-dev
+
+  development:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@2.41.0
+        with:
+          php-version: '8.3'
+          extensions: curl, fileinfo, libxml, openssl, simplexml, mbstring, dom, xml
+          coverage: none
+          tools: composer:v2
+      - name: Install development dependencies
+        run: composer update --prefer-stable --no-interaction --no-plugins --no-scripts
+      - name: Verify platform requirements
+        run: composer check-platform-reqs
+      - name: Check style
+        run: composer check-style
+      - name: Audit all development and production dependencies
+        if: ${{ !cancelled() && hashFiles('composer.lock') != '' }}
+        run: composer audit --locked
